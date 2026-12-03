@@ -1,0 +1,655 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>RMS Attendance</title>
+<style>
+:root { --bg:#f1f5f9; --card:#fff; --text:#0f172a; --muted:#64748b; --line:#e2e8f0; --brand:#2563eb; }
+:root[data-theme="dark"] { --bg:#0f172a; --card:#1e293b; --text:#f1f5f9; --muted:#94a3b8; --line:#334155; }
+* { box-sizing:border-box; }
+[hidden] { display:none !important; }
+body { margin:0; font-family:system-ui,sans-serif; background:var(--bg); color:var(--text); color-scheme:light; }
+:root[data-theme="dark"] body { color-scheme:dark; }
+header { position:sticky; top:0; z-index:2; display:flex; justify-content:space-between; align-items:center;
+  padding:calc(10px + env(safe-area-inset-top)) 14px 10px; background:var(--card); border-bottom:1px solid var(--line); }
+.brand { display:flex; align-items:center; gap:8px; }
+main { max-width:960px; margin:0 auto; padding:14px 14px calc(30px + env(safe-area-inset-bottom)); }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; margin-bottom:12px; }
+.narrow { max-width:420px; margin-inline:auto; }
+h2 { font-size:1.05rem; margin:0 0 10px; }
+label { display:block; font-size:.85rem; color:var(--muted); margin-bottom:10px; }
+input, select { display:block; width:100%; min-width:0; margin-top:4px; padding:11px; font-size:16px;
+  border:1px solid var(--line); border-radius:10px; background:var(--bg); color:var(--text); }
+button { padding:11px 14px; font-size:.95rem; border:0; border-radius:10px; background:var(--brand); color:#fff; cursor:pointer; }
+button.ghost { background:transparent; color:var(--text); border:1px solid var(--line); padding:7px 11px; }
+button.wide { width:100%; }
+button:disabled { opacity:.6; }
+.tabs { display:flex; gap:6px; margin-bottom:12px; }
+.tabs button { flex:1; background:transparent; color:var(--muted); border:1px solid var(--line); }
+.tabs button.on { background:var(--brand); color:#fff; }
+.two { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }
+.two > * { min-width:0; }
+.stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:12px; }
+.stats .card { margin:0; }
+.stats b { display:block; font-size:1.35rem; margin-top:4px; overflow-wrap:anywhere; }
+.muted { color:var(--muted); font-size:.85rem; }
+.row { border-top:1px solid var(--line); padding:10px 0; }
+.row:first-of-type { border-top:0; }
+.top { display:flex; justify-content:space-between; gap:8px; }
+.actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.actions button { padding:7px 11px; font-size:.85rem; }
+#toast { position:fixed; left:14px; right:14px; bottom:calc(16px + env(safe-area-inset-bottom)); max-width:460px;
+  margin:auto; background:#111827; color:#fff; padding:12px; border-radius:10px; text-align:center; z-index:5; }
+summary { cursor:pointer; }
+details form { margin-top:12px; }
+@media (min-width:700px) { .stats { grid-template-columns:repeat(4,1fr); } }
+.modal { position:fixed; inset:0; background:#0008; display:grid; place-items:center; padding:16px; z-index:4; }
+.modal form { width:100%; max-width:380px; margin:0; }
+textarea { width:100%; background:var(--bg); color:var(--text); }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <svg viewBox="0 0 24 24" width="30" height="30" aria-hidden="true">
+        <path fill="#2563eb" d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.600-1.600 8-6 8-11V5z"/>
+        <path fill="none" stroke="#fff" stroke-width="2" d="m8.5 12 2.500 2.500 4.500-5"/>
+      </svg>
+      <strong>RMS Attendance</strong>
+    </div>
+    <div>
+      <button id="theme" class="ghost" aria-label="Toggle dark or light">◐</button>
+      <button id="logout" class="ghost" hidden>Logout</button>
+    </div>
+  </header>
+  <main id="app"><p class="muted">Loading…</p></main>
+  <div id="toast" role="status" hidden></div>
+  <script>
+'use strict';
+/* ---------- Owner credentials (readable by anyone who has this file) ---------- */
+const ADMIN_EMAIL = 'tsanideval@gmail.com';
+const ADMIN_PIN = '990597';
+
+/* ---------- SHA-256 (works even where crypto.subtle is unavailable) ---------- */
+function sha(text) {
+  const rot = (x, n) => (x >>> n) | (x << (32 - n));
+  const primes = [];
+  for (let n = 2; primes.length < 64; n++) if (primes.every(p => n % p)) primes.push(n);
+  const frac = x => ((x - Math.floor(x)) * 4294967296) >>> 0;
+  const K = primes.map(p => frac(Math.cbrt(p)));
+  const H = primes.slice(0, 8).map(p => frac(Math.sqrt(p)));
+  const bytes = Array.from(new TextEncoder().encode(text));
+  const bits = bytes.length * 8;
+  bytes.push(0x80);
+  while (bytes.length % 64 !== 56) bytes.push(0);
+  for (let i = 7; i >= 0; i--) bytes.push(Math.floor(bits / 2 ** (8 * i)) & 255);
+  for (let o = 0; o < bytes.length; o += 64) {
+    const w = [];
+    let [a, b, c, d, e, f, g, h] = H;
+    for (let i = 0; i < 64; i++) {
+      if (i < 16) w[i] = (bytes[o + 4 * i] << 24 | bytes[o + 4 * i + 1] << 16 | bytes[o + 4 * i + 2] << 8 | bytes[o + 4 * i + 3]) | 0;
+      else w[i] = (w[i - 16] + w[i - 7] + (rot(w[i - 15], 7) ^ rot(w[i - 15], 18) ^ (w[i - 15] >>> 3)) +
+        (rot(w[i - 2], 17) ^ rot(w[i - 2], 19) ^ (w[i - 2] >>> 10))) | 0;
+      const t1 = (h + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + w[i]) | 0;
+      const t2 = ((rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+      h = g; g = f; f = e; e = (d + t1) | 0; d = c; c = b; b = a; a = (t1 + t2) | 0;
+    }
+    [a, b, c, d, e, f, g, h].forEach((v, i) => (H[i] = (H[i] + v) >>> 0));
+  }
+  return H.map(v => v.toString(16).padStart(8, '0')).join('');
+}
+const hex = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2, '0')).join('');
+const same = (a, b) => a === b;
+const hashPw = (pw, salt = hex(16)) => salt + ':' + sha(salt + pw);
+const checkPw = (pw, stored) => hashPw(pw, stored.split(':')[0]) === stored;
+const rand = () => hex(32);
+const newId = () => hex(16);
+const otpCode = () => String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000);
+const DAY = 86400000;
+const ADMIN_READY = true;
+
+/* ---------- Helpers ---------- */
+class Err extends Error { constructor(msg, status = 400) { super(msg); this.status = status; } }
+const need = (cond, msg, status) => { if (!cond) throw new Err(msg, status); };
+const str = (v, max = 100) => String(v ?? '').trim().slice(0, max);
+const strong = p => typeof p === 'string' && p.length >= 8 && p.length <= 100 &&
+  /[A-Z]/.test(p) && /[a-z]/.test(p) && /\d/.test(p) && /[^A-Za-z0-9]/.test(p);
+const PW_MSG = 'Password needs 8+ characters with uppercase, lowercase, number and special character.';
+
+function parseRate(v) {
+  const s = String(v ?? '').trim();
+  need(/^\d{1,5}(\.\d{1,2})?$/.test(s) && Number(s) > 0, 'Enter a rate above 0 with up to 2 decimals, e.g. 58.33');
+  return Number(s);
+}
+function stamp(date, time) {
+  need(/^\d{4}-\d{2}-\d{2}$/.test(date) && /^([01]\d|2[0-3]):[0-5]\d$/.test(time), 'Enter valid dates and times.');
+  const t = Date.parse(`${date}T${time}:00Z`);
+  need(!isNaN(t) && new Date(t).toISOString().startsWith(date), 'Invalid date.');
+  return t;
+}
+// Whole paise and whole minutes, so there is no floating-point drift
+const pay = (minutes, rate) => Math.round(minutes * Math.round(rate * 100) / 60) / 100;
+
+const publicUser = u => ({ id: u.id, empId: u.empId, name: u.name, email: u.email, status: u.status, rate: u.rate });
+
+function summary(entries) {
+  const present = entries.filter(e => e.status === 'Present');
+  return {
+    presentDays: new Set(present.map(e => e.userId + e.inDate)).size,
+    absentDays: entries.filter(e => e.status === 'Absent').length,
+    hours: present.reduce((a, e) => a + e.minutes, 0) / 60,
+    earnings: present.reduce((a, e) => a + Math.round(e.earnings * 100), 0) / 100
+  };
+}
+
+/* ---------- Brute-force protection ---------- */
+function checkLock(db, key) {
+  const f = db.fails[key];
+  need(!f || f.until < Date.now(), 'Too many wrong attempts. Try again in 15 minutes.', 429);
+}
+function fail(db, key) {
+  const f = db.fails[key] || { n: 0, until: 0 };
+  f.n++;
+  if (f.n >= 5) { f.n = 0; f.until = Date.now() + 15 * 60000; }
+  db.fails[key] = f;
+}
+
+function newSession(db, data, ttl) {
+  const now = Date.now();
+  for (const k in db.sessions) if (db.sessions[k].exp < now) delete db.sessions[k];
+  const token = rand();
+  db.sessions[sha(token)] = { ...data, exp: now + ttl };
+  return token;
+}
+const adminMark = () => sha(ADMIN_EMAIL + '|' + ADMIN_PIN);
+const dropSessions = (db, userId) => {
+  for (const k in db.sessions) if (db.sessions[k].userId === userId) delete db.sessions[k];
+};
+
+function auth(db, token, role) {
+  const s = db.sessions[sha(token || '')];
+  need(s && s.exp > Date.now(), 'Please log in again.', 401);
+  if (s.role === 'admin') {
+    // Changing the admin email or PIN instantly ends old admin sessions
+    need(ADMIN_READY && s.mark === adminMark(), 'Please log in again.', 401);
+    need(role !== 'employee', 'Employee account required.', 403);
+    return { role: 'admin' };
+  }
+  need(role !== 'admin', 'Admin access denied.', 403);
+  const user = db.users.find(u => u.id === s.userId);
+  need(user && user.status === 'approved', 'Please log in again.', 401);
+  return { role: 'employee', user };
+}
+
+/* ---------- API ---------- */
+const api_routes = {
+  'POST register': (db, { body }) => {
+    const empId = str(body.empId, 20).toUpperCase(), name = str(body.name, 60), email = str(body.email).toLowerCase();
+    need(body.role !== 'admin',
+      'Admin accounts cannot be registered. The owner signs in on the Admin tab.', 403);
+    need(/^[A-Z0-9_-]{2,20}$/.test(empId), 'Employee ID: 2-20 letters, numbers, - or _');
+    need(name.length >= 2, 'Enter your full name.');
+    need(/^\S+@\S+\.\S+$/.test(email), 'Enter a valid email.');
+    need(strong(body.password), PW_MSG);
+    need(!db.users.some(u => u.empId === empId || u.email === email), 'That Employee ID or email is already registered.');
+    need(db.users.length < 500, 'Registration limit reached.');
+    db.users.push({ id: newId(), empId, name, email, pw: hashPw(body.password), status: 'pending', rate: null });
+    return { message: 'Registered. You can log in after the admin approves you.' };
+  },
+
+  'POST login': (db, { body }) => {
+    const login = str(body.login).toLowerCase();
+    const u = db.users.find(x => x.email === login || x.empId.toLowerCase() === login);
+    const key = 'emp:' + (u ? u.id : 'unknown');
+    checkLock(db, key);
+    if (!u || !checkPw(String(body.password || '').slice(0, 100), u.pw)) {
+      fail(db, key);
+      return { status: 401, error: 'Wrong ID/email or password.' };
+    }
+    delete db.fails[key];
+    need(u.status === 'approved', u.status === 'pending' ? 'Waiting for admin approval.' : 'Account disabled.', 403);
+    return { token: newSession(db, { role: 'employee', userId: u.id }, 30 * DAY), role: 'employee' };
+  },
+
+  'POST admin-login': (db, { body }) => {
+    need(ADMIN_READY, 'Admin is not set up. ', 503);
+    checkLock(db, 'admin');
+    const okEmail = same(str(body.email).toLowerCase(), ADMIN_EMAIL);
+    const okPin = same(str(body.pin, 12), ADMIN_PIN);
+    if (!okEmail || !okPin) {
+      fail(db, 'admin');
+      return { status: 401, error: 'Admin access denied.' };
+    }
+    delete db.fails.admin;
+    return { token: newSession(db, { role: 'admin', mark: adminMark() }, 7 * DAY), role: 'admin' };
+  },
+
+  'POST logout': (db, { token }) => { delete db.sessions[sha(token || '')]; return {}; },
+
+  'POST reset-password': (db, { body }) => {
+    const email = str(body.email).toLowerCase();
+    const u = db.users.find(x => x.email === email);
+    const key = 'otp:' + (u ? u.id : 'unknown');
+    checkLock(db, key);
+    need(strong(body.password), PW_MSG);
+    if (!u || !u.otp || u.otp.exp < Date.now() || !same(u.otp.hash, sha(str(body.otp, 6)))) {
+      fail(db, key);
+      return { status: 400, error: 'Wrong or expired OTP.' };
+    }
+    u.pw = hashPw(body.password);
+    delete u.otp; delete db.fails[key]; delete db.fails['emp:' + u.id];
+    dropSessions(db, u.id);
+    return { message: 'Password changed. Please log in.' };
+  },
+
+  'GET me': (db, { token }) => {
+    const a = auth(db, token);
+    if (a.role === 'admin') return { role: 'admin' };
+    const entries = db.entries.filter(e => e.userId === a.user.id).sort((x, y) => y.inDate.localeCompare(x.inDate));
+    return { role: 'employee', user: publicUser(a.user), entries, summary: summary(entries) };
+  },
+
+  'POST change-password': (db, { token, body }) => {
+    const { user } = auth(db, token, 'employee');
+    const key = 'chg:' + user.id;
+    checkLock(db, key);
+    need(strong(body.password), PW_MSG);
+    if (!checkPw(String(body.current || '').slice(0, 100), user.pw)) {
+      fail(db, key);
+      return { status: 400, error: 'Current password is wrong.' };
+    }
+    user.pw = hashPw(body.password);
+    dropSessions(db, user.id);
+    return { message: 'Password changed. Please log in again.' };
+  },
+
+  'POST entry': (db, { token, body }) => {
+    const { user } = auth(db, token, 'employee');
+    const status = body.status === 'Absent' ? 'Absent' : 'Present';
+    const inDate = str(body.inDate, 10);
+    const mine = db.entries.filter(e => e.userId === user.id);
+    const e = { id: newId(), userId: user.id, status, inDate,
+      inTime: '', outDate: '', outTime: '', minutes: 0, rate: 0, earnings: 0 };
+    stamp(inDate, '00:00');
+    need(Date.parse(inDate) <= Date.now() + DAY, 'Future dates are not allowed.');
+    if (status === 'Absent') {
+      need(!mine.some(x => x.inDate === inDate), 'That date already has an entry.');
+    } else {
+      e.inTime = str(body.inTime, 5); e.outDate = str(body.outDate, 10); e.outTime = str(body.outTime, 5);
+      const start = stamp(inDate, e.inTime), end = stamp(e.outDate, e.outTime);
+      e.minutes = (end - start) / 60000;
+      need(e.minutes > 0, 'Out date/time must be after In date/time.');
+      need(e.minutes <= 24 * 60, 'A shift cannot be longer than 24 hours.');
+      need(!mine.some(x => x.inDate === inDate && x.status === 'Absent'), 'That date is marked Absent.');
+      need(!mine.some(x => x.status === 'Present' &&
+        start < stamp(x.outDate, x.outTime) && end > stamp(x.inDate, x.inTime)), 'This overlaps an existing shift.');
+      e.rate = user.rate ?? parseRate(body.rate); // admin-set rate always wins
+      e.earnings = pay(e.minutes, e.rate);
+    }
+    db.entries.push(e);
+    return { message: 'Saved.' };
+  },
+
+  'GET admin/data': (db, { token, query }) => {
+    auth(db, token, 'admin');
+    const emp = query.get('emp'), from = query.get('from'), to = query.get('to');
+    const byId = new Map(db.users.map(u => [u.id, u]));
+    const entries = db.entries
+      .filter(e => (!emp || e.userId === emp) && (!from || e.inDate >= from) && (!to || e.inDate <= to))
+      .map(e => ({ ...e, empId: byId.get(e.userId).empId, name: byId.get(e.userId).name }))
+      .sort((x, y) => y.inDate.localeCompare(x.inDate));
+    return {
+      users: db.users.map(u => ({ ...publicUser(u), summary: summary(entries.filter(e => e.userId === u.id)) })),
+      entries, summary: summary(entries)
+    };
+  },
+
+  'POST admin/user': (db, { token, body }) => {
+    auth(db, token, 'admin');
+    const u = db.users.find(x => x.id === body.id);
+    need(u, 'Employee not found.', 404);
+    if (body.action === 'approve') u.status = 'approved';
+    else if (body.action === 'disable') { u.status = 'disabled'; dropSessions(db, u.id); }
+    else if (body.action === 'rate') u.rate = body.rate === '' ? null : parseRate(body.rate);
+    else if (body.action === 'otp') {
+      const otp = otpCode();
+      u.otp = { hash: sha(otp), exp: Date.now() + 10 * 60000 };
+      return { otp };
+    } else throw new Err('Unknown action.');
+    return {};
+  },
+
+  'POST admin/entry': (db, { token, body }) => {
+    auth(db, token, 'admin');
+    const i = db.entries.findIndex(x => x.id === body.id);
+    need(i >= 0, 'Entry not found.', 404);
+    const e = db.entries[i];
+    if (body.action === 'delete') db.entries.splice(i, 1);
+    else {
+      need(e.status === 'Present', 'Absent days have no rate.');
+      e.rate = parseRate(body.rate);
+      e.earnings = pay(e.minutes, e.rate);
+    }
+    return {};
+  }
+};
+
+
+/* ---------- On-device database ---------- */
+const DB_KEY = 'rms_db';
+const readDb = () => JSON.parse(localStorage.getItem(DB_KEY)) || { users: [], entries: [], sessions: {}, fails: {} };
+async function api(path, body) {
+  const [route, qs] = path.split('?');
+  let out;
+  try {
+    const db = readDb();
+    const handler = api_routes[(body ? 'POST ' : 'GET ') + route];
+    out = handler(db, { body: body || {}, token, query: new URLSearchParams(qs) });
+    localStorage.setItem(DB_KEY, JSON.stringify(db)); // reached only if nothing was rejected
+  } catch (e) {
+    if (e.status === 401 && token) { setToken(null); authView(); }
+    if (e.status) throw e;
+    throw new Error('Could not read or save data. Check that browser storage is allowed and not full.');
+  }
+  if (out.error) throw Object.assign(new Error(out.error), { status: out.status });
+  return out;
+}
+
+const $ = s => document.querySelector(s);
+const app = $('#app');
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => '₹' + Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const hrs = n => Number(n).toFixed(2);
+const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const store = {
+  get: k => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} }
+};
+let token = store.get('rms_token');
+let filters = { emp: '', from: '', to: '' };
+
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(t.timer);
+  t.timer = setTimeout(() => (t.hidden = true), 4000);
+}
+
+function setToken(t) { token = t; store.set('rms_token', t); $('#logout').hidden = !t; }
+
+// In-page dialogs: native prompt/alert/confirm are blocked in many APK wrappers
+function ask(message, { input, value = '', cancel = true } = {}) {
+  return new Promise(resolve => {
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.innerHTML = `<form class="card"><p>${esc(message)}</p>
+      ${input === 'area' ? `<textarea rows="8" readonly>${esc(value)}</textarea>` : input ? '<input inputmode="decimal" aria-label="Value">' : ''}
+      <div class="actions"><button>OK</button>${cancel ? '<button type="button" class="ghost">Cancel</button>' : ''}</div></form>`;
+    const done = v => { box.remove(); resolve(v); };
+    box.querySelector('form').onsubmit = e => { e.preventDefault(); done(input === true ? box.querySelector('input').value : true); };
+    if (cancel) box.querySelector('.ghost').onclick = () => done(null);
+    document.body.append(box);
+  });
+}
+
+function onSubmit(id, fn) {
+  const form = $(id);
+  form.addEventListener('submit', async ev => {
+    ev.preventDefault();
+    const btn = form.querySelector('button:not([type=button])');
+    btn.disabled = true;
+    try { await fn(Object.fromEntries(new FormData(form)), form); }
+    catch (e) { toast(e.message); }
+    btn.disabled = false;
+  });
+}
+
+const field = (label, name, type = 'text', extra = '') =>
+  `<label>${label}<input name="${name}" type="${type}" ${extra} required></label>`;
+const PW_HINT = '<p class="muted">8+ characters with uppercase, lowercase, number and special character.</p>';
+
+/* ---------- Login / register / reset ---------- */
+function authView(tab = 'emp') {
+  $('#logout').hidden = true;
+  const forms = {
+    emp: `<h2>Employee login</h2><form id="f">
+        ${field('Employee ID or email', 'login', 'text', 'autocomplete="username"')}
+        ${field('Password', 'password', 'password', 'autocomplete="current-password"')}
+        <button class="wide">Log in</button></form>
+        <p><button class="ghost wide" data-tab="reset">Forgot password</button></p>`,
+    admin: `<h2>Admin login</h2><form id="f">
+        ${field('Admin email', 'email', 'email')}
+        ${field('6-digit PIN', 'pin', 'password', 'inputmode="numeric" pattern="[0-9]{6}" maxlength="6"')}
+        <button class="wide">Unlock admin</button></form>`,
+    reg: `<h2>Register</h2><form id="f">
+        ${field('Employee ID', 'empId')}
+        ${field('Full name', 'name')}
+        ${field('Email', 'email', 'email')}
+        <label>Role<select name="role"><option value="employee">Employee</option><option value="admin">Admin</option></select></label>
+        ${field('Password', 'password', 'password', 'autocomplete="new-password" minlength="8"')}
+        ${PW_HINT}<button class="wide">Create account</button></form>`,
+    reset: `<h2>Reset password</h2><p class="muted">Ask your admin for a 6-digit OTP. It lasts 10 minutes.</p><form id="f">
+        ${field('Registered email', 'email', 'email')}
+        ${field('OTP', 'otp', 'text', 'inputmode="numeric" maxlength="6"')}
+        ${field('New password', 'password', 'password', 'autocomplete="new-password"')}
+        ${PW_HINT}<button class="wide">Change password</button></form>`
+  };
+  const on = t => (tab === t ? 'on' : '');
+  app.innerHTML = `<div class="narrow"><div class="tabs">
+      <button class="${on('emp')}" data-tab="emp">Employee</button>
+      <button class="${on('admin')}" data-tab="admin">Admin</button>
+      <button class="${on('reg')}" data-tab="reg">Register</button>
+    </div><div class="card">${forms[tab]}</div></div>`;
+  app.querySelectorAll('[data-tab]').forEach(b => (b.onclick = () => authView(b.dataset.tab)));
+  onSubmit('#f', async data => {
+    if (tab === 'reg' || tab === 'reset') {
+      const r = await api(tab === 'reg' ? 'register' : 'reset-password', data);
+      authView('emp'); toast(r.message);
+    } else {
+      const r = await api(tab === 'admin' ? 'admin-login' : 'login', data);
+      setToken(r.token); await load();
+    }
+  });
+}
+
+/* ---------- Shared pieces ---------- */
+const stats = s => `<div class="stats">
+  <div class="card"><span class="muted">Total Present Days</span><b>${s.presentDays}</b></div>
+  <div class="card"><span class="muted">Total Absent Days</span><b>${s.absentDays}</b></div>
+  <div class="card"><span class="muted">Total Working Hours</span><b>${hrs(s.hours)}</b></div>
+  <div class="card"><span class="muted">Total Payable Earnings</span><b>${money(s.earnings)}</b></div></div>`;
+
+const entryRow = (e, admin) => `<div class="row">
+  <div class="top"><strong>${admin ? esc(e.name) + ' (' + esc(e.empId) + ')' : esc(e.inDate)}</strong>
+    <strong>${e.status === 'Absent' ? 'Absent' : money(e.earnings)}</strong></div>
+  <div class="muted">${e.status === 'Absent'
+    ? esc(e.inDate)
+    : `In ${esc(e.inDate)} ${esc(e.inTime)}<br>Out ${esc(e.outDate)} ${esc(e.outTime)}<br>${hrs(e.minutes / 60)} h × ${money(e.rate)}`}</div>
+  ${admin ? `<div class="actions">
+    ${e.status === 'Present' ? `<button class="ghost" data-erate="${esc(e.id)}">Edit rate</button>` : ''}
+    <button class="ghost" data-edel="${esc(e.id)}">Delete</button></div>` : ''}</div>`;
+
+/* ---------- Employee dashboard ---------- */
+function employeeView({ user, entries, summary }) {
+  app.innerHTML = `
+    <p><strong>${esc(user.name)}</strong> <span class="muted">${esc(user.empId)}</span></p>
+    ${stats(summary)}
+    <div class="card"><h2>Add attendance</h2><form id="shift">
+      <label>Status<select name="status" id="status"><option>Present</option><option>Absent</option></select></label>
+      <div class="two">${field('<span id="inLabel">In Date</span>', 'inDate', 'date', `value="${today()}"`)}
+        <span class="p">${field('In Time', 'inTime', 'time')}</span></div>
+      <div class="two p">${field('Out Date', 'outDate', 'date', `value="${today()}"`)}${field('Out Time', 'outTime', 'time')}</div>
+      <div class="p">${field('Hourly Rate (₹)' + (user.rate ? ' – set by admin' : ''), 'rate', 'number',
+        `step="any" min="0.01" inputmode="decimal" value="${esc(user.rate ?? store.get('rms_rate') ?? '')}" ${user.rate ? 'readonly' : ''}`)}</div>
+      <p class="p" id="preview"></p>
+      <button class="wide">Save</button></form></div>
+    <div class="card"><h2>Shift history</h2>${entries.map(e => entryRow(e)).join('') || '<p class="muted">No entries yet.</p>'}</div>
+    <div class="card"><details><summary>Change password</summary><form id="pw">
+      ${field('Current password', 'current', 'password')}${field('New password', 'password', 'password')}
+      ${PW_HINT}<button class="wide">Update password</button></form></details></div>`;
+
+  const form = $('#shift');
+  const preview = () => {
+    const f = Object.fromEntries(new FormData(form));
+    const mins = (Date.parse(`${f.outDate}T${f.outTime}Z`) - Date.parse(`${f.inDate}T${f.inTime}Z`)) / 60000;
+    const rate = Math.round(Number(f.rate) * 100);
+    $('#preview').textContent = mins > 0 && mins <= 1440 && rate > 0
+      ? `Total: ${hrs(mins / 60)} h · ${money(Math.round(mins * rate / 60) / 100)}` : '';
+  };
+  form.addEventListener('input', preview);
+  $('#status').onchange = () => {
+    const absent = $('#status').value === 'Absent';
+    form.querySelectorAll('.p').forEach(el => {
+      el.hidden = absent;
+      el.querySelectorAll('input').forEach(i => (i.disabled = absent));
+    });
+    $('#inLabel').textContent = absent ? 'Date' : 'In Date';
+  };
+  onSubmit('#shift', async data => {
+    await api('entry', data);
+    if (data.rate) store.set('rms_rate', data.rate);
+    await load(); toast('Saved.');
+  });
+  onSubmit('#pw', async data => {
+    const r = await api('change-password', data);
+    setToken(null); authView(); toast(r.message);
+  });
+}
+
+/* ---------- Admin dashboard ---------- */
+async function adminView() {
+  const { users, entries, summary } = await api('admin/data?' + new URLSearchParams(filters));
+  app.innerHTML = `
+    <h2>Admin dashboard</h2>
+    <div class="card"><h2>Filter</h2><form id="filter">
+      <label>Employee<select name="emp"><option value="">All employees</option>
+        ${users.map(u => `<option value="${esc(u.id)}" ${filters.emp === u.id ? 'selected' : ''}>${esc(u.name)} (${esc(u.empId)})</option>`).join('')}
+      </select></label>
+      <div class="two">
+        <label>From<input type="date" name="from" value="${esc(filters.from)}"></label>
+        <label>To<input type="date" name="to" value="${esc(filters.to)}"></label></div>
+      <div class="two"><button>Apply</button><button type="button" class="ghost" id="clear">Clear</button></div>
+    </form></div>
+    ${stats(summary)}
+    <div class="card"><h2>Employees</h2>${users.map(u => `<div class="row">
+      <div class="top"><strong>${esc(u.name)} <span class="muted">${esc(u.empId)}</span></strong><span class="muted">${esc(u.status)}</span></div>
+      <div class="muted">${esc(u.email)}<br>Rate: ${u.rate ? money(u.rate) : 'not set'} · Present ${u.summary.presentDays} · Absent ${u.summary.absentDays} · ${hrs(u.summary.hours)} h · ${money(u.summary.earnings)}</div>
+      <div class="actions">
+        ${u.status !== 'approved' ? `<button data-user="${esc(u.id)}" data-act="approve">Approve</button>`
+          : `<button class="ghost" data-user="${esc(u.id)}" data-act="disable">Disable</button>`}
+        <button class="ghost" data-user="${esc(u.id)}" data-act="rate">Set rate</button>
+        <button class="ghost" data-user="${esc(u.id)}" data-act="otp">Reset OTP</button>
+      </div></div>`).join('') || '<p class="muted">No registrations yet.</p>'}</div>
+    <div class="card"><h2>Attendance log</h2>
+      <div class="actions"><button id="csvPay">Payroll CSV</button><button class="ghost" id="csvLog">Detailed CSV</button><button class="ghost" id="csvText">Show payroll text</button></div>
+      ${entries.map(e => entryRow(e, true)).join('') || '<p class="muted">No entries.</p>'}</div>`;
+
+  app.insertAdjacentHTML('beforeend', `<div class="card"><h2>Backup</h2>
+    <p class="muted">Data lives only on this device. Download a backup regularly.</p>
+    <div class="actions"><button id="backup">Download backup</button></div>
+    <label>Restore from backup<input type="file" id="restore" accept=".json,application/json"></label></div>`);
+  $('#backup').onclick = () => {
+    const { users, entries } = readDb();
+    download(`rms_backup_${today()}.json`, JSON.stringify({ users, entries }), 'application/json');
+  };
+  $('#restore').onchange = ev => run(async () => {
+    const file = ev.target.files[0];
+    if (!file || !(await ask('Replace all employees and attendance on this device with this backup?'))) return;
+    let data;
+    try { data = JSON.parse(await file.text()); } catch { data = null; }
+    const ids = new Set(data?.users?.map?.(u => u.id));
+    if (!Array.isArray(data?.users) || !Array.isArray(data?.entries) || !data.entries.every(e => ids.has(e.userId)))
+      throw new Error('That is not a valid RMS backup.');
+    const db = readDb();
+    auth(db, token, 'admin');
+    localStorage.setItem(DB_KEY, JSON.stringify({ ...db, users: data.users, entries: data.entries }));
+    await adminView(); toast('Backup restored.');
+  });
+
+  onSubmit('#filter', async data => { filters = data; await adminView(); });
+  $('#clear').onclick = () => { filters = { emp: '', from: '', to: '' }; run(adminView); };
+
+  app.querySelectorAll('[data-user]').forEach(b => (b.onclick = () => run(async () => {
+    const body = { id: b.dataset.user, action: b.dataset.act };
+    if (body.action === 'rate') {
+      const v = await ask('Hourly rate in ₹ (e.g. 58.33). Leave empty to unset.', { input: true });
+      if (v === null) return;
+      body.rate = v.trim();
+    }
+    const r = await api('admin/user', body);
+    if (r.otp) await ask('OTP: ' + r.otp + ' (give it only to this employee; valid 10 minutes)', { cancel: false });
+    await adminView();
+  })));
+  app.querySelectorAll('[data-erate]').forEach(b => (b.onclick = () => run(async () => {
+    const rate = await ask('New hourly rate for this shift (₹)', { input: true });
+    if (rate === null) return;
+    await api('admin/entry', { id: b.dataset.erate, rate: rate.trim() });
+    await adminView();
+  })));
+  app.querySelectorAll('[data-edel]').forEach(b => (b.onclick = () => run(async () => {
+    if (!(await ask('Delete this entry permanently?'))) return;
+    await api('admin/entry', { id: b.dataset.edel, action: 'delete' });
+    await adminView();
+  })));
+
+  const range = `${filters.from || 'start'}_to_${filters.to || today()}`;
+  const payroll = [
+    ['Employee ID', 'Name', 'Email', 'Present Days', 'Absent Days', 'Hours', 'Payable (INR)'],
+    ...users.filter(u => !filters.emp || u.id === filters.emp).map(u => [u.empId, u.name, u.email,
+      u.summary.presentDays, u.summary.absentDays, hrs(u.summary.hours), u.summary.earnings.toFixed(2)])
+  ];
+  $('#csvPay').onclick = () => csv(`payroll_${range}.csv`, payroll);
+  $('#csvText').onclick = () => ask('Long-press to copy, then paste into a sheet.', { input: 'area', value: toCsv(payroll), cancel: false });
+  $('#csvLog').onclick = () => csv(`attendance_${range}.csv`, [
+    ['Employee ID', 'Name', 'Status', 'In Date', 'In Time', 'Out Date', 'Out Time', 'Hours', 'Rate', 'Earnings (INR)'],
+    ...entries.map(e => [e.empId, e.name, e.status, e.inDate, e.inTime, e.outDate, e.outTime,
+      hrs(e.minutes / 60), e.rate, e.earnings.toFixed(2)])
+  ]);
+}
+
+function toCsv(rows) {
+  // A leading quote stops spreadsheet apps running user text as a formula
+  const cell = v => '"' + String(v).replace(/^([=+\-@\t\r])/, "'$1").replace(/"/g, '""') + '"';
+  return rows.map(r => r.map(cell).join(',')).join('\r\n');
+}
+const csv = (filename, rows) => download(filename, '\ufeff' + toCsv(rows), 'text/csv');
+function download(filename, text, type) {
+  const blob = new Blob([text], { type });
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+/* ---------- Startup ---------- */
+const run = fn => fn().catch(e => toast(e.message));
+
+async function load() {
+  if (!token) return authView();
+  try {
+    const me = await api('me');
+    $('#logout').hidden = false;
+    if (me.role === 'admin') await adminView(); else employeeView(me);
+  } catch (e) {
+    // Keep the saved session on network errors; only a 401 logs out (no redirect loops)
+    if (e.status !== 401) {
+      app.innerHTML = `<div class="card narrow"><p>${esc(e.message)}</p><button class="wide" id="retry">Retry</button></div>`;
+      $('#retry').onclick = load;
+    }
+  }
+}
+
+const setTheme = t => { document.documentElement.dataset.theme = t; store.set('rms_theme', t); };
+setTheme(store.get('rms_theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+$('#theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+$('#logout').onclick = async () => {
+  await api('logout', {}).catch(() => {});
+  setToken(null); filters = { emp: '', from: '', to: '' }; authView();
+};
+load();
+</script>
+</body>
+</html>
