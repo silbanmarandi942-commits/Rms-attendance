@@ -355,7 +355,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, process.env.ASSETLINKS || '[]');
     const file = STATIC[url.pathname];
     if (!file) return send(res, 404, 'Not found', 'text/plain');
-    send(res, 200, fs.readFileSync(path.join(__dirname, 'public', file[0])), file[1]);
+    send(res, 200, fs.readFileSync(path.join(__dirname,  file[0])), file[1]);
   } catch (e) {
     if (!e.status) console.error(e);
     send(res, e.status || 500, JSON.stringify({ error: e.status ? e.message : 'Server error.' }));
