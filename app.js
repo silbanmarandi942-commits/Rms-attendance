@@ -34,6 +34,21 @@ async function api(path, body) {
 }
 function setToken(t) { token = t; store.set('rms_token', t); $('#logout').hidden = !t; }
 
+// In-page dialogs: native prompt/alert/confirm are blocked in many APK wrappers
+function ask(message, { input, value = '', cancel = true } = {}) {
+  return new Promise(resolve => {
+    const box = document.createElement('div');
+    box.className = 'modal';
+    box.innerHTML = `<form class="card"><p>${esc(message)}</p>
+      ${input === 'area' ? `<textarea rows="8" readonly>${esc(value)}</textarea>` : input ? '<input inputmode="decimal" aria-label="Value">' : ''}
+      <div class="actions"><button>OK</button>${cancel ? '<button type="button" class="ghost">Cancel</button>' : ''}</div></form>`;
+    const done = v => { box.remove(); resolve(v); };
+    box.querySelector('form').onsubmit = e => { e.preventDefault(); done(input === true ? box.querySelector('input').value : true); };
+    if (cancel) box.querySelector('.ghost').onclick = () => done(null);
+    document.body.append(box);
+  });
+}
+
 function onSubmit(id, fn) {
   const form = $(id);
   form.addEventListener('submit', async ev => {
@@ -51,14 +66,17 @@ const field = (label, name, type = 'text', extra = '') =>
 const PW_HINT = '<p class="muted">8+ characters with uppercase, lowercase, number and special character.</p>';
 
 /* ---------- Login / register / reset ---------- */
+const ROUTES = { emp: '#/login', admin: '#/admin', reg: '#/register', reset: '#/verify-otp' };
+const routeTab = () => Object.keys(ROUTES).find(k => ROUTES[k] === location.hash) || 'emp';
 function authView(tab = 'emp') {
+  history.replaceState(null, '', ROUTES[tab]);
   $('#logout').hidden = true;
   const forms = {
     emp: `<h2>Employee login</h2><form id="f">
         ${field('Employee ID or email', 'login', 'text', 'autocomplete="username"')}
         ${field('Password', 'password', 'password', 'autocomplete="current-password"')}
         <button class="wide">Log in</button></form>
-        <p><button class="ghost wide" data-tab="reset">Forgot password</button></p>`,
+        <p><button class="ghost wide" data-tab="reset">Forgot password (verify OTP)</button></p>`,
     admin: `<h2>Admin login</h2><form id="f">
         ${field('Admin email', 'email', 'email')}
         ${field('6-digit PIN', 'pin', 'password', 'inputmode="numeric" pattern="[0-9]{6}" maxlength="6"')}
@@ -70,11 +88,11 @@ function authView(tab = 'emp') {
         <label>Role<select name="role"><option value="employee">Employee</option><option value="admin">Admin</option></select></label>
         ${field('Password', 'password', 'password', 'autocomplete="new-password" minlength="8"')}
         ${PW_HINT}<button class="wide">Create account</button></form>`,
-    reset: `<h2>Reset password</h2><p class="muted">Ask your admin for a 6-digit OTP. It lasts 10 minutes.</p><form id="f">
+    reset: `<h2>OTP verification</h2><p class="muted">Ask your admin for a 6-digit OTP. It lasts 10 minutes.</p><form id="f">
         ${field('Registered email', 'email', 'email')}
         ${field('OTP', 'otp', 'text', 'inputmode="numeric" maxlength="6"')}
         ${field('New password', 'password', 'password', 'autocomplete="new-password"')}
-        ${PW_HINT}<button class="wide">Change password</button></form>`
+        ${PW_HINT}<button class="wide">Verify OTP and change password</button></form>`
   };
   const on = t => (tab === t ? 'on' : '');
   app.innerHTML = `<div class="narrow"><div class="tabs">
@@ -82,7 +100,7 @@ function authView(tab = 'emp') {
       <button class="${on('admin')}" data-tab="admin">Admin</button>
       <button class="${on('reg')}" data-tab="reg">Register</button>
     </div><div class="card">${forms[tab]}</div></div>`;
-  app.querySelectorAll('[data-tab]').forEach(b => (b.onclick = () => authView(b.dataset.tab)));
+  app.querySelectorAll('[data-tab]').forEach(b => (b.onclick = () => (location.hash = ROUTES[b.dataset.tab])));
   onSubmit('#f', async data => {
     if (tab === 'reg' || tab === 'reset') {
       const r = await api(tab === 'reg' ? 'register' : 'reset-password', data);
@@ -183,7 +201,7 @@ async function adminView() {
         <button class="ghost" data-user="${esc(u.id)}" data-act="otp">Reset OTP</button>
       </div></div>`).join('') || '<p class="muted">No registrations yet.</p>'}</div>
     <div class="card"><h2>Attendance log</h2>
-      <div class="actions"><button id="csvPay">Payroll CSV</button><button class="ghost" id="csvLog">Detailed CSV</button></div>
+      <div class="actions"><button id="csvPay">Payroll CSV</button><button class="ghost" id="csvLog">Detailed CSV</button><button class="ghost" id="csvText">Show payroll text</button></div>
       ${entries.map(e => entryRow(e, true)).join('') || '<p class="muted">No entries.</p>'}</div>`;
 
   onSubmit('#filter', async data => { filters = data; await adminView(); });
@@ -192,32 +210,34 @@ async function adminView() {
   app.querySelectorAll('[data-user]').forEach(b => (b.onclick = () => run(async () => {
     const body = { id: b.dataset.user, action: b.dataset.act };
     if (body.action === 'rate') {
-      const v = prompt('Hourly rate in ₹ (e.g. 58.33). Leave empty to unset.');
+      const v = await ask('Hourly rate in ₹ (e.g. 58.33). Leave empty to unset.', { input: true });
       if (v === null) return;
       body.rate = v.trim();
     }
     const r = await api('admin/user', body);
-    if (r.otp) alert('OTP: ' + r.otp + '\nGive it only to this employee. Valid for 10 minutes.');
+    if (r.otp) await ask('OTP: ' + r.otp + ' (give it only to this employee; valid 10 minutes)', { cancel: false });
     await adminView();
   })));
   app.querySelectorAll('[data-erate]').forEach(b => (b.onclick = () => run(async () => {
-    const rate = prompt('New hourly rate for this shift (₹)');
+    const rate = await ask('New hourly rate for this shift (₹)', { input: true });
     if (rate === null) return;
     await api('admin/entry', { id: b.dataset.erate, rate: rate.trim() });
     await adminView();
   })));
   app.querySelectorAll('[data-edel]').forEach(b => (b.onclick = () => run(async () => {
-    if (!confirm('Delete this entry permanently?')) return;
+    if (!(await ask('Delete this entry permanently?'))) return;
     await api('admin/entry', { id: b.dataset.edel, action: 'delete' });
     await adminView();
   })));
 
   const range = `${filters.from || 'start'}_to_${filters.to || today()}`;
-  $('#csvPay').onclick = () => csv(`payroll_${range}.csv`, [
+  const payroll = [
     ['Employee ID', 'Name', 'Email', 'Present Days', 'Absent Days', 'Hours', 'Payable (INR)'],
     ...users.filter(u => !filters.emp || u.id === filters.emp).map(u => [u.empId, u.name, u.email,
       u.summary.presentDays, u.summary.absentDays, hrs(u.summary.hours), u.summary.earnings.toFixed(2)])
-  ]);
+  ];
+  $('#csvPay').onclick = () => csv(`payroll_${range}.csv`, payroll);
+  $('#csvText').onclick = () => ask('Long-press to copy, then paste into a sheet.', { input: 'area', value: toCsv(payroll), cancel: false });
   $('#csvLog').onclick = () => csv(`attendance_${range}.csv`, [
     ['Employee ID', 'Name', 'Status', 'In Date', 'In Time', 'Out Date', 'Out Time', 'Hours', 'Rate', 'Earnings (INR)'],
     ...entries.map(e => [e.empId, e.name, e.status, e.inDate, e.inTime, e.outDate, e.outTime,
@@ -225,10 +245,13 @@ async function adminView() {
   ]);
 }
 
-function csv(filename, rows) {
+function toCsv(rows) {
   // A leading quote stops spreadsheet apps running user text as a formula
   const cell = v => '"' + String(v).replace(/^([=+\-@\t\r])/, "'$1").replace(/"/g, '""') + '"';
-  const blob = new Blob(['﻿' + rows.map(r => r.map(cell).join(',')).join('\r\n')], { type: 'text/csv' });
+  return rows.map(r => r.map(cell).join(',')).join('\r\n');
+}
+function csv(filename, rows) {
+  const blob = new Blob(['\ufeff' + toCsv(rows)], { type: 'text/csv' });
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: filename });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -238,7 +261,8 @@ function csv(filename, rows) {
 const run = fn => fn().catch(e => toast(e.message));
 
 async function load() {
-  if (!token) return authView();
+  if (!token) return authView(routeTab());
+  history.replaceState(null, '', location.pathname);
   try {
     const me = await api('me');
     $('#logout').hidden = false;
@@ -260,4 +284,5 @@ $('#logout').onclick = async () => {
   setToken(null); filters = { emp: '', from: '', to: '' }; authView();
 };
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+window.addEventListener('hashchange', () => { if (!token) authView(routeTab()); });
 load();

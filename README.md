@@ -3,13 +3,11 @@
 ## Run on Replit
 1. Create a Node.js app and upload these files (keep the `public` folder).
 2. Open **Database** and create a PostgreSQL database (this sets `DATABASE_URL`).
-3. Open **Secrets** and add:
-   - `ADMIN_EMAIL` : your exact email
-   - `ADMIN_PIN`   : your own 6-digit number
-4. Press **Run**. Then **Publish** and check the Secrets are present for the published app too.
+3. Admin login is set in `server.js`. Keep the project private.
+4. Press **Run**. Then **Publish**.
 
 ## First use
-- Admin tab: sign in with ADMIN_EMAIL + ADMIN_PIN.
+- Admin tab: sign in with your admin email and PIN.
 - Employees use Register, then you tap Approve.
 - Forgot password: tap "Reset OTP" beside the employee and give them the code.
 

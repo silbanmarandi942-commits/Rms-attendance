@@ -1,4 +1,4 @@
-const CACHE = 'rms-v1';
+const CACHE = 'rms-v2';
 const SHELL = ['/', '/styles.css', '/app.js', '/manifest.json', '/icon-192.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));

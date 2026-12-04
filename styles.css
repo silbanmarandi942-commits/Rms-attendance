@@ -37,3 +37,6 @@ button:disabled { opacity:.6; }
 summary { cursor:pointer; }
 details form { margin-top:12px; }
 @media (min-width:700px) { .stats { grid-template-columns:repeat(4,1fr); } }
+.modal { position:fixed; inset:0; background:#0008; display:grid; place-items:center; padding:16px; z-index:4; }
+.modal form { width:100%; max-width:380px; margin:0; }
+textarea { width:100%; background:var(--bg); color:var(--text); }

@@ -6,9 +6,10 @@ const crypto = require('crypto');
 const zlib = require('zlib');
 
 const PORT = process.env.PORT || 3000;
-const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
-const ADMIN_PIN = (process.env.ADMIN_PIN || '').trim();
-const ADMIN_READY = /^\S+@\S+\.\S+$/.test(ADMIN_EMAIL) && /^\d{6}$/.test(ADMIN_PIN);
+// Owner login. Stays on the server and is never sent to the browser. Keep this project private.
+const ADMIN_EMAIL = 'tsanideval@gmail.com';
+const ADMIN_PIN = '990597';
+const ADMIN_READY = true;
 const DAY = 86400000;
 
 const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -165,7 +166,7 @@ const api = {
   },
 
   'POST admin-login': (db, { body }) => {
-    need(ADMIN_READY, 'Admin is not set up. Add ADMIN_EMAIL and a 6-digit ADMIN_PIN in Replit Secrets.', 503);
+    need(ADMIN_READY, 'Admin is not set up. ', 503);
     checkLock(db, 'admin');
     const okEmail = same(str(body.email).toLowerCase(), ADMIN_EMAIL);
     const okPin = same(str(body.pin, 12), ADMIN_PIN);
@@ -321,11 +322,13 @@ function icon(size) {
 const ICONS = { '/icon-192.png': icon(192), '/icon-512.png': icon(512) };
 
 /* ---------- HTTP server ---------- */
-const STATIC = {
-  '/': ['index.html', 'text/html'], '/index.html': ['index.html', 'text/html'],
-  '/styles.css': ['styles.css', 'text/css'], '/app.js': ['app.js', 'text/javascript'],
-  '/sw.js': ['sw.js', 'text/javascript'], '/manifest.json': ['manifest.json', 'application/manifest+json']
-};
+const PUBLIC = path.join(__dirname, 'public');
+const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript',
+  '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+// Fail at startup, with a clear message, if a file was not uploaded into public/
+for (const f of ['index.html', 'styles.css', 'app.js', 'sw.js', 'manifest.json']) {
+  if (!fs.existsSync(path.join(PUBLIC, f))) { console.error('Missing file: public/' + f); process.exit(1); }
+}
 function send(res, status, body, type = 'application/json') {
   res.writeHead(status, {
     'Content-Type': type + (/png/.test(type) ? '' : '; charset=utf-8'),
@@ -353,9 +356,14 @@ const server = http.createServer(async (req, res) => {
     if (ICONS[url.pathname]) return send(res, 200, ICONS[url.pathname], 'image/png');
     if (url.pathname === '/.well-known/assetlinks.json')
       return send(res, 200, process.env.ASSETLINKS || '[]');
-    const file = STATIC[url.pathname];
-    if (!file) return send(res, 404, 'Not found', 'text/plain');
-    send(res, 200, fs.readFileSync(path.join(__dirname,  file[0])), file[1]);
+    if (url.pathname === '/favicon.ico') return send(res, 200, ICONS['/icon-192.png'], 'image/png');
+    let name;
+    try { name = decodeURIComponent(url.pathname); } catch { throw new Err('Bad request.'); }
+    const file = path.join(PUBLIC, name === '/' ? 'index.html' : name);
+    const type = TYPES[path.extname(file)];
+    // Only known file types inside public/ are ever served
+    if (!file.startsWith(PUBLIC + path.sep) || !type || !fs.existsSync(file)) return send(res, 404, 'Not found', 'text/plain');
+    send(res, 200, fs.readFileSync(file), type);
   } catch (e) {
     if (!e.status) console.error(e);
     send(res, e.status || 500, JSON.stringify({ error: e.status ? e.message : 'Server error.' }));
@@ -364,5 +372,4 @@ const server = http.createServer(async (req, res) => {
 
 initStore().then(() => server.listen(PORT, '0.0.0.0', () => {
   console.log('RMS Attendance running on port ' + PORT);
-  if (!ADMIN_READY) console.log('WARNING: set ADMIN_EMAIL and ADMIN_PIN (6 digits) in Secrets.');
 })).catch(e => { console.error(e.message); process.exit(1); });
